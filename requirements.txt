@@ -1,0 +1,13 @@
+# Runtime dependencies
+openpyxl>=3.1
+PyYAML>=6.0
+
+# Windows only -- Outlook (MAPI) and SAP GUI Scripting both go through COM
+pywin32>=306; sys_platform == "win32"
+
+# Credential storage (Windows Credential Manager). Optional but recommended:
+# without it, use password_ref: env:SAP_PASSWORD.
+keyring>=24.0
+
+# Uncomment if the DPR still arrives as a legacy .xls file
+# xlrd==1.2.0

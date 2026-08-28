@@ -1,0 +1,187 @@
+# =============================================================================
+# SAP DPR submission agent -- main configuration
+# =============================================================================
+# Copy to config/config.yaml and edit. Nothing here is secret: passwords are
+# referenced (env:/keyring:), never written into this file.
+#
+#   sap-dpr validate   --config config/config.yaml --file sample.xlsx
+#   sap-dpr check-mail --config config/config.yaml
+#   sap-dpr submit     --config config/config.yaml --dry-run
+# =============================================================================
+
+run:
+  # Start with true. Flip to false (or pass --submit) only after a dry run has
+  # shown the right numbers in the right SAP fields.
+  dry_run: true
+
+  # The DPR that arrives at 09:30 reports YESTERDAY, so the production date is
+  # the mail date minus one. Set to 0 if your report covers the same day.
+  production_date_offset_days: -1
+
+  work_dir: ./var/dpr             # downloaded workbooks
+  log_dir: ./var/log              # one log file per run
+  screenshot_dir: ./var/screenshots
+  keep_downloads_days: 90
+  fail_on_warnings: false         # true = refuse to submit if anything looks odd
+
+# -----------------------------------------------------------------------------
+# Where the DPR comes from
+# -----------------------------------------------------------------------------
+mail:
+  source: outlook                 # outlook = desktop Outlook via MAPI; folder = watched directory
+  # store: "production@company.com"   # only if the mail lands in a secondary mailbox
+  folder_path: "Inbox"            # e.g. "Inbox/Production Reports"
+
+  # How far back to look. 18h covers a 09:30 mail even on a late run.
+  lookback_hours: 18
+
+  # A mail must match at least one subject pattern (regex, case-insensitive).
+  subject_patterns:
+    - "daily production report"
+    - "\\bDPR\\b"
+
+  # Optional: only accept the report from these senders. Strongly recommended.
+  sender_patterns:
+    - "production\\.reports@company\\.com"
+    - "@company\\.com$"
+
+  attachment_patterns:
+    - "\\.xlsx?$"
+
+  require_unread: false
+  mark_as_read: true
+  # move_to_folder: "Processed"   # subfolder to file the mail into after success
+  pick: latest                    # if several match, use the newest
+  expected_arrival: "09:30"       # documentation only; scheduling lives in Task Scheduler
+
+# -----------------------------------------------------------------------------
+# How to read the workbook
+# -----------------------------------------------------------------------------
+excel:
+  # sheet: "DPR"                  # leave unset to auto-detect the sheet with the table
+  header_scan_rows: 40            # how far down to look for the header row
+
+  well_aliases:
+    - well
+    - well no
+    - well name
+    - well id
+    - wellbore
+    - string
+
+  remarks_aliases: [remark, remarks, status, condition]
+
+  # Each measure is one numeric column. The names here are also the names used
+  # in transaction.entry.columns below.
+  measures:
+    oil:
+      aliases: [oil, oil production, oil prod, crude, oil qty, oil m3, oil bbl]
+      required: true
+      decimals: 3
+      min_value: 0
+      max_value: 100000           # a sanity ceiling; a typo'd extra digit is caught here
+    gas:
+      aliases: [gas, gas production, gas prod, gas qty, associated gas]
+      required: true
+      decimals: 3
+      min_value: 0
+      max_value: 10000000
+    water:
+      aliases: [water, water production, water cut qty, produced water]
+      required: false
+      decimals: 3
+      min_value: 0
+    hours:
+      aliases: [hours, prod hours, production hours, running hours, hrs]
+      required: false
+      decimals: 2
+      min_value: 0
+      max_value: 24
+
+  # Rows that mean "the table has ended".
+  stop_row_patterns:
+    - "^total"
+    - "^grand total"
+    - "^sum\\b"
+    - "^field total"
+
+  blank_rows_end_table: 3
+
+  # Finding the production date in the report header.
+  date_label_aliases: [date, production date, report date, for the date, dated, dt]
+  # date_cell: "C3"               # set this if the auto-detection ever picks the wrong cell
+  dayfirst: true                  # 03/04/2026 is 3 April, not 4 March
+
+  null_tokens: ["", "-", "--", "nil", "n/a", "na", "none", "shut in", "si", "closed"]
+
+  # Compare the parsed rows against the report's own TOTAL row. This is the
+  # check that catches a mis-detected table end before SAP ever sees the data.
+  verify_totals: true
+  totals_tolerance: 0.01
+  max_wells: 2000
+
+# -----------------------------------------------------------------------------
+# Well names: what the report calls a well vs. what SAP calls it
+# -----------------------------------------------------------------------------
+wells:
+  master_file: ./config/well_master.csv
+  on_unknown: fail                # fail | skip | passthrough
+  on_duplicate: fail              # fail | sum | first
+  skip_zero_rows: false           # true = do not send shut-in wells at all
+  # normalise_regex: "^WELL[ -]?"  # applied before the master lookup
+  # normalise_replacement: "W-"
+
+# -----------------------------------------------------------------------------
+# SAP
+# -----------------------------------------------------------------------------
+sap:
+  connection:
+    # attach = use the SAP session the user already has open (recommended: the
+    # agent then runs as that user with that user's authorisations).
+    # launch  = start SAP Logon and open sap_logon_id, logging on with the
+    #           credentials referenced below.
+    mode: attach
+    sap_logon_id: "PRD [Production]"
+    saplogon_path: "C:\\Program Files (x86)\\SAP\\FrontEnd\\SAPgui\\saplogon.exe"
+    connection_index: 0
+    session_index: 0
+    client: "100"
+    user: "${SAP_USER}"
+    # Never put a password here. Use one of:
+    #   env:SAP_PASSWORD             read from an environment variable
+    #   keyring:SAP_DPR/DPRBOT       read from Windows Credential Manager
+    #   sso                          no password (SSO / already logged on)
+    password_ref: "keyring:SAP_DPR/DPRBOT"
+    language: "EN"
+    startup_timeout_seconds: 60
+    step_delay_ms: 0                # raise to ~100 if a slow screen needs settling time
+
+  # The screen map lives in its own file because it is the part you will edit
+  # most while getting this working. Generate a starting point with:
+  #   sap-dpr discover --config config/config.yaml
+  field_map_file: ./field_map.yaml
+
+  # Any extra placeholders your field map uses, e.g. {company_code}.
+  variables:
+    company_code: "1000"
+    plant: "0001"
+
+# -----------------------------------------------------------------------------
+# Duplicate protection and run history
+# -----------------------------------------------------------------------------
+ledger:
+  path: ./var/dpr_ledger.sqlite3
+  resubmit_policy: block          # block | warn | allow  (--force overrides)
+
+# -----------------------------------------------------------------------------
+# Result notification (sent through the same Outlook profile)
+# -----------------------------------------------------------------------------
+notify:
+  enabled: false
+  to:
+    - "production.team@company.com"
+  cc: []
+  on_success: true
+  on_failure: true
+  subject_prefix: "[SAP DPR]"
+  send_mode: send                 # draft = leave it in Drafts for a human to send

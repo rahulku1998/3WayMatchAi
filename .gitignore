@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime output -- downloaded reports, logs, screenshots, the ledger
+var/
+
+# Real site configuration (only the *.example.* files are committed)
+config/config.yaml
+config/field_map.yaml
+config/well_master.csv
